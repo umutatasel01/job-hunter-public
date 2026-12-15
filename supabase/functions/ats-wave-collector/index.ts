@@ -160,7 +160,7 @@ function endpoint(provider: string, slug: string, offset = 0): string {
   switch (provider) {
     case "ashby": return `https://api.ashbyhq.com/posting-api/job-board/${slug}`;
     case "greenhouse": return `https://boards-api.greenhouse.io/v1/boards/${slug}/jobs`;
-    case "lever": return `https://api.lever.co/v0/postings/${slug}?mode=json&limit=100&skip=${offset}`;
+    case "lever": return `https://api.lever.co/v0/postings/${slug}?mode=json&limit=50&skip=${offset}`;
     case "smartrecruiters": return `https://api.smartrecruiters.com/v1/companies/${slug}/postings?limit=100&offset=${offset}`;
     case "smartrecruiters_tr": return `https://api.smartrecruiters.com/v1/companies/${slug}/postings?country=tr&limit=100&offset=${offset}`;
     case "recruitee": return `https://${slug}.recruitee.com/api/offers/`;
@@ -190,6 +190,15 @@ function extractLocation(provider: string, raw: Record<string, unknown>): string
   }
   if (base === "ashby" && raw.isRemote && !/remote/i.test(String(loc))) {
     return `${loc ? `${loc}, ` : ""}Remote`;
+  }
+  if (base === "lever") {
+    const baseLoc = String(loc || "").trim();
+    const wp = String(raw.workplaceType || "").trim().toLowerCase();
+    if ((wp === "remote" || wp === "hybrid") && !new RegExp(wp, "i").test(baseLoc)) {
+      const label = wp === "remote" ? "Remote" : "Hybrid";
+      return `${baseLoc ? `${baseLoc} ` : ""}(${label})`.trim();
+    }
+    return baseLoc;
   }
   return String(loc || "").trim();
 }
@@ -242,19 +251,29 @@ function normalizeRaw(board: Board, raw: Record<string, unknown>): NormJob | nul
 async function fetchBoard(board: Board): Promise<NormJob[]> {
   const base = board.provider === "smartrecruiters_tr" ? "smartrecruiters" : board.provider;
   const seen = new Map<string, NormJob>();
-  const maxPages = ["lever", "smartrecruiters", "smartrecruiters_tr"].includes(board.provider) ? 5 : 1;
+  const pageSize = board.provider === "lever" ? 50 : 100;
+  const maxPages = board.provider === "lever" ? 6 : (["smartrecruiters", "smartrecruiters_tr"].includes(board.provider) ? 5 : 1);
 
-  const perBoardTimeoutMs = board.provider === "lever" ? 14000 : 10000;
+  const perBoardTimeoutMs = board.provider === "lever" ? 18000 : 10000;
   for (let page = 0; page < maxPages; page++) {
-    const offset = page * 100;
+    const offset = page * pageSize;
     const url = endpoint(board.provider, board.slug, offset);
     let res: Response | null = null;
     for (let attempt = 1; attempt <= 2; attempt++) {
-      res = await fetch(url, {
-        headers: { Accept: "application/json", "User-Agent": "JobHunterWaveCollector/2.0" },
-        redirect: "manual",
-        signal: AbortSignal.timeout(perBoardTimeoutMs),
-      });
+      try {
+        res = await fetch(url, {
+          headers: { Accept: "application/json", "User-Agent": "JobHunterWaveCollector/2.1" },
+          redirect: "manual",
+          signal: AbortSignal.timeout(perBoardTimeoutMs),
+        });
+      } catch (err) {
+        const isTimeout = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
+        if (isTimeout && attempt === 1) {
+          await new Promise((r) => setTimeout(r, 800));
+          continue;
+        }
+        throw err;
+      }
       if (res.status === 429 || (res.status >= 500 && res.status < 600)) {
         if (attempt === 1) {
           await new Promise((r) => setTimeout(r, 800));
@@ -283,7 +302,7 @@ async function fetchBoard(board: Board): Promise<NormJob[]> {
     }
     if (maxPages === 1) break;
     if (total !== null && offset + rawList.length >= total) break;
-    if (rawList.length < 100) break;
+    if (rawList.length < pageSize) break;
   }
   return [...seen.values()];
 }

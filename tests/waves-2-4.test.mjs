@@ -66,3 +66,32 @@ test('Estimated Free-tier monthly budget stays far below Supabase Free limits', 
   assert.ok(est.db_growth_mb_per_month < 5, 'Monthly DB growth must remain <5 MB');
   assert.ok(est.egress_pct_of_5gb_limit < 1, 'Monthly egress must remain <1% of 5 GB Free limit');
 });
+
+
+test('Lever chunked pagination (limit=50) preserves Istanbul, Istanbul Turkiye, hybrid, and remote roles without location filter loss', async () => {
+  const requestedUrls = [];
+  const jobs = await collectBoard(
+    { company: 'Insider One', provider: 'lever', slug: 'insiderone' },
+    {
+      fetchImpl: async (url) => {
+        requestedUrls.push(url);
+        return {
+          status: 200,
+          json: async () => [
+            { id: 'in1', text: 'Product Intern', workplaceType: 'hybrid', categories: { location: 'Istanbul, Turkiye', department: 'Product' }, hostedUrl: 'https://jobs.lever.co/insiderone/in1', updatedAt: '2026-12-10' },
+            { id: 'in2', text: 'Growth Intern', workplaceType: 'remote', categories: { location: 'Istanbul', department: 'Growth' }, hostedUrl: 'https://jobs.lever.co/insiderone/in2', updatedAt: '2026-12-10' },
+            { id: 'in3', text: 'Business Analytics Intern', workplaceType: 'remote', categories: { location: 'Turkey', department: 'Analytics' }, hostedUrl: 'https://jobs.lever.co/insiderone/in3', updatedAt: '2026-12-10' },
+          ],
+        };
+      },
+    },
+  );
+  assert.equal(requestedUrls.length, 1);
+  assert.match(requestedUrls[0], /limit=50&skip=0/);
+  assert.doesNotMatch(requestedUrls[0], /location=Istanbul/i);
+  assert.equal(jobs.length, 3);
+  for (const j of jobs) {
+    assert.equal(isEligibleLocation(j.location), true, `Expected eligible location for ${j.location}`);
+    assert.equal(isEligibleRole(j.title, j.department).ok, true);
+  }
+});

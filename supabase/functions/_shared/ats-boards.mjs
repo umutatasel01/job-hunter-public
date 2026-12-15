@@ -43,7 +43,7 @@ export function endpoint(provider, slug, offset = 0) {
   switch (provider) {
     case 'ashby': return `https://api.ashbyhq.com/posting-api/job-board/${slug}`;
     case 'greenhouse': return `https://boards-api.greenhouse.io/v1/boards/${slug}/jobs`;
-    case 'lever': return `https://api.lever.co/v0/postings/${slug}?mode=json&limit=100&skip=${offset}`;
+    case 'lever': return `https://api.lever.co/v0/postings/${slug}?mode=json&limit=50&skip=${offset}`;
     case 'smartrecruiters': return `https://api.smartrecruiters.com/v1/companies/${slug}/postings?limit=100&offset=${offset}`;
     case 'smartrecruiters_tr': return `https://api.smartrecruiters.com/v1/companies/${slug}/postings?country=tr&limit=100&offset=${offset}`;
     case 'recruitee': return `https://${slug}.recruitee.com/api/offers/`;
@@ -79,6 +79,15 @@ function normalizeLocation(provider, raw) {
   }
   if (provider === 'ashby' && raw.isRemote && !/remote/i.test(String(loc))) {
     return `${loc ? loc + ', ' : ''}Remote`;
+  }
+  if (provider === 'lever') {
+    const baseLoc = String(loc || '').trim();
+    const wp = String(raw.workplaceType || '').trim().toLowerCase();
+    if ((wp === 'remote' || wp === 'hybrid') && !new RegExp(wp, 'i').test(baseLoc)) {
+      const label = wp === 'remote' ? 'Remote' : 'Hybrid';
+      return `${baseLoc ? `${baseLoc} ` : ''}(${label})`.trim();
+    }
+    return baseLoc;
   }
   return String(loc || '').trim();
 }
@@ -137,13 +146,14 @@ export function normalizeAtsRecord(provider, slug, company, raw) {
 }
 
 export async function collectBoard({ company, provider, slug }, options = {}) {
-  const { fetchImpl = globalThis.fetch, timeoutMs = 15000, maxPages = 5 } = options;
+  const { fetchImpl = globalThis.fetch, timeoutMs = 18000, maxPages = provider === 'lever' ? 6 : 5 } = options;
   assertAllowedProvider(provider);
   const baseProvider = provider === 'smartrecruiters_tr' ? 'smartrecruiters' : provider;
+  const pageSize = provider === 'lever' ? 50 : 100;
   const jobs = new Map();
 
   for (let page = 0; page < maxPages; page++) {
-    const offset = page * 100;
+    const offset = page * pageSize;
     const url = endpoint(provider, slug, offset);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(new Error('Request timeout')), timeoutMs);
@@ -205,7 +215,7 @@ export async function collectBoard({ company, provider, slug }, options = {}) {
       return [...jobs.values()];
     }
     if (typeof total === 'number' && offset + rawList.length >= total) return [...jobs.values()];
-    if (rawList.length < 100) {
+    if (rawList.length < pageSize) {
       if (typeof total === 'number') {
         const e = new Error('Incomplete paginated ATS feed'); e.code = 'INCOMPLETE_FEED'; throw e;
       }
