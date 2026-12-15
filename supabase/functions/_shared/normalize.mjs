@@ -29,8 +29,11 @@ export function identityKey({ source, sourceId, url, applyUrl }) {
   // home pages must not collapse different vacancies into one.
   if (apply) {
     const u = new URL(apply);
-    if ((['jobs.lever.co', 'jobs.eu.lever.co', 'jobs.ashbyhq.com'].includes(u.hostname) && u.pathname.split('/').filter(Boolean).length >= 2)
-      || (/(^|\.)greenhouse\.io$/.test(u.hostname) && (/\/jobs\/\d+/.test(u.pathname) || /^\d+$/.test(u.searchParams.get('gh_jid') || '')))) return `ats:${apply}`;
+    if ((['jobs.lever.co', 'jobs.eu.lever.co', 'jobs.ashbyhq.com', 'jobs.smartrecruiters.com'].includes(u.hostname) && u.pathname.split('/').filter(Boolean).length >= 2)
+      || (/(^|\.)greenhouse\.io$/.test(u.hostname) && (/\/jobs\/\d+/.test(u.pathname) || /^\d+$/.test(u.searchParams.get('gh_jid') || '')))
+      || (u.hostname.endsWith('.recruitee.com') && /^\/o\/[^/]+/.test(u.pathname))
+      || (u.hostname === 'apply.workable.com' && /^\/j\/[^/]+/.test(u.pathname))
+      || (u.hostname.endsWith('.breezy.hr') && /^\/p\/[^/]+/.test(u.pathname))) return `ats:${apply}`;
   }
   const canonical = safeUrl(url);
   if (canonical) return `url:${canonical}`;
