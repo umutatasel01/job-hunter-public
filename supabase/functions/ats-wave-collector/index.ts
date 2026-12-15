@@ -8,7 +8,7 @@
 // - Zero paid/external actors, zero PII or secrets in logs.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 
-type Board = { company: string; provider: string; slug: string };
+type Board = { company: string; provider: string; slug: string; url?: string; careerUrl?: string };
 type WaveDef = { sourceId: string; lockName: string; boards: readonly Board[] };
 
 const WAVES: Record<string, WaveDef> = {
@@ -73,6 +73,86 @@ const WAVES: Record<string, WaveDef> = {
       { company: "Fugo Games", provider: "breezy", slug: "fugo-games" },
     ],
   },
+  wave5a: {
+    sourceId: "greenhouse",
+    lockName: "collector_wave5a_ashby_gh",
+    boards: [
+      { company: "Agave Games", provider: "ashby", slug: "agavegames" },
+      { company: "Circle Games", provider: "ashby", slug: "circlegames" },
+      { company: "fal.ai", provider: "ashby", slug: "fal-ai" },
+      { company: "AppNation", provider: "ashby", slug: "appnation" },
+      { company: "Flexport", provider: "greenhouse", slug: "flexport" },
+      { company: "Medsien", provider: "greenhouse", slug: "medsien" },
+      { company: "Cambly", provider: "ashby", slug: "cambly" },
+      { company: "Canonical", provider: "greenhouse", slug: "canonical" },
+      { company: "Pure Storage (Everpure)", provider: "greenhouse", slug: "purestorage" },
+      { company: "Rollic Games (Take-Two)", provider: "greenhouse", slug: "taketwo" },
+      { company: "microagi", provider: "ashby", slug: "microagi" },
+    ],
+  },
+  wave5b: {
+    sourceId: "lever",
+    lockName: "collector_wave5b_lever",
+    boards: [
+      { company: "Cypher Games", provider: "lever", slug: "cypher-games" },
+      { company: "Loop Games", provider: "lever", slug: "loopgames" },
+      { company: "Intenseye", provider: "lever", slug: "intenseye" },
+      { company: "Dataroid", provider: "lever", slug: "dataroid" },
+      { company: "AppSamurai", provider: "lever", slug: "appsamurai" },
+      { company: "iyzico", provider: "lever", slug: "iyzico" },
+      { company: "Grand Games", provider: "lever", slug: "grand" },
+      { company: "Ruby Games (Rovio)", provider: "lever", slug: "rovio-2" },
+    ],
+  },
+  wave5c: {
+    sourceId: "workable",
+    lockName: "collector_wave5c_workable",
+    boards: [
+      { company: "Vertigo Games", provider: "workable", slug: "vertigogames" },
+      { company: "Loom Games", provider: "workable", slug: "loomgames" },
+      { company: "Hiroba Games", provider: "workable", slug: "hiroba-games" },
+      { company: "FERASET", provider: "workable", slug: "feraset" },
+      { company: "Complead (Sanction Scanner)", provider: "workable", slug: "complead" },
+      { company: "DataSurgery", provider: "workable", slug: "datasurgery-yazilim-ve-danismanlik-1" },
+      { company: "Teltonika", provider: "workable", slug: "teltonika" },
+      { company: "Azeus Convene", provider: "workable", slug: "azeus-convene" },
+      { company: "Kondukto (Invicti Security)", provider: "workable", slug: "invicti-security" },
+      { company: "Hyperlab", provider: "workable", slug: "hyperlab" },
+    ],
+  },
+  wave5d: {
+    sourceId: "breezy",
+    lockName: "collector_wave5d_breezy_recruitee",
+    boards: [
+      { company: "Pixery", provider: "breezy", slug: "pixery" },
+      { company: "Trio Mobil", provider: "recruitee", slug: "triomobil" },
+      { company: "SmartMessage", provider: "breezy", slug: "smartmessage" },
+      { company: "HotelRunner", provider: "breezy", slug: "hotelrunner" },
+      { company: "SOCRadar", provider: "breezy", slug: "socradar" },
+      { company: "CyberArrow", provider: "recruitee", slug: "cyberarrow" },
+      { company: "Mikro Yazılım", provider: "recruitee", slug: "mikroyazilim" },
+      { company: "TikTak", provider: "breezy", slug: "tiktak" },
+      { company: "Otelz", provider: "breezy", slug: "otelz" },
+      { company: "Zeo Agency", provider: "breezy", slug: "zeo-agency" },
+      { company: "Dogma Alares", provider: "breezy", slug: "dogma-alares" },
+    ],
+  },
+  wave5e: {
+    sourceId: "smartrecruiters",
+    lockName: "collector_wave5e_sr_rss_xml",
+    boards: [
+      { company: "Brandefense", provider: "smartrecruiters_tr", slug: "brandefense" },
+      { company: "Sensgreen", provider: "smartrecruiters_tr", slug: "sensgreen" },
+      { company: "OPLOG", provider: "rss", slug: "oplog.teamtailor.com/jobs.rss", url: "https://oplog.teamtailor.com/jobs.rss", careerUrl: "https://careers.oplog.io/" },
+      { company: "DFDS Türkiye", provider: "rss", slug: "dfdsturkey.teamtailor.com/jobs.rss", url: "https://dfdsturkey.teamtailor.com/jobs.rss", careerUrl: "https://dfdsturkey.teamtailor.com/" },
+      { company: "team.blue", provider: "rss", slug: "teamblue.teamtailor.com/jobs.rss", url: "https://teamblue.teamtailor.com/jobs.rss", careerUrl: "https://teamblue.teamtailor.com/" },
+      { company: "Avery Dennison Türkiye", provider: "smartrecruiters_tr", slug: "averydennison" },
+      { company: "NAGASE Europa", provider: "personio_xml", slug: "nagase-europa-gmbh.jobs.personio.com/xml", url: "https://nagase-europa-gmbh.jobs.personio.com/xml", careerUrl: "https://nagase-europa-gmbh.jobs.personio.com/" },
+      { company: "Red Bull Türkiye", provider: "smartrecruiters_tr", slug: "redbull" },
+      { company: "Expeditors Türkiye", provider: "smartrecruiters_tr", slug: "expeditors" },
+      { company: "Endeavor Türkiye / Global", provider: "rss", slug: "careers.endeavor.org/jobs.rss", url: "https://careers.endeavor.org/jobs.rss", careerUrl: "https://careers.endeavor.org/" },
+    ],
+  },
 };
 
 const jsonResponse = (body: unknown, status = 200) =>
@@ -123,7 +203,7 @@ function isEligibleRole(title: string, department: string): boolean {
   const studentPattern = /\b(intern(ship)?s?|staj\w*|smart start|working student|part.?time|trainee\w*|graduate program\w*|career days|gelisim program\w*|case competition|vaka yaris\w*)\b/;
   if (!studentPattern.test(normText(title))) return false;
   if (/\b20(?:0\d|1\d|2[0-5])\b/.test(title)) return false;
-  if (/\b(accounting|accountant|muhasebe\w*|audit\w*|denetim\w*|fp&a|treasury|hazine|tax|vergi|payroll|bordro|talent acquisition|legal|hukuk|videographer|web design|design internship|software engineer\w*|backend|frontend|devops|qa engineer\w*|full.?stack)\b|\/\s*design\b/.test(t)) {
+  if (/\b(accounting|accountant|muhasebe\w*|audit\w*|denetim\w*|fp&a|treasury|hazine|tax|vergi|payroll|bordro|talent acquisition|legal|hukuk|videographer|web design|design internship|software engineer\w*|backend|frontend|devops|qa engineer\w*|full.?stack|android developer|ios developer|mobile developer|game developer|unity developer|software developer)\b|\/\s*design\b/.test(t)) {
     return false;
   }
   const financeOrHr = /\b(financ(e|ial)|finans\w*|hr|human resources|insan kaynaklari|people experience|people operations)\b/;
@@ -156,18 +236,92 @@ function safeHttpsUrl(value: unknown): string | null {
   }
 }
 
-function endpoint(provider: string, slug: string, offset = 0): string {
-  switch (provider) {
-    case "ashby": return `https://api.ashbyhq.com/posting-api/job-board/${slug}`;
-    case "greenhouse": return `https://boards-api.greenhouse.io/v1/boards/${slug}/jobs`;
-    case "lever": return `https://api.lever.co/v0/postings/${slug}?mode=json&limit=50&skip=${offset}`;
-    case "smartrecruiters": return `https://api.smartrecruiters.com/v1/companies/${slug}/postings?limit=100&offset=${offset}`;
-    case "smartrecruiters_tr": return `https://api.smartrecruiters.com/v1/companies/${slug}/postings?country=tr&limit=100&offset=${offset}`;
-    case "recruitee": return `https://${slug}.recruitee.com/api/offers/`;
-    case "workable": return `https://apply.workable.com/api/v1/widget/accounts/${slug}`;
-    case "breezy": return `https://${slug}.breezy.hr/json`;
+function endpoint(board: Board, offset = 0): string {
+  switch (board.provider) {
+    case "ashby": return `https://api.ashbyhq.com/posting-api/job-board/${board.slug}`;
+    case "greenhouse": return `https://boards-api.greenhouse.io/v1/boards/${board.slug}/jobs`;
+    case "lever": return `https://api.lever.co/v0/postings/${board.slug}?mode=json&limit=50&skip=${offset}`;
+    case "smartrecruiters": return `https://api.smartrecruiters.com/v1/companies/${board.slug}/postings?limit=100&offset=${offset}`;
+    case "smartrecruiters_tr": return `https://api.smartrecruiters.com/v1/companies/${board.slug}/postings?country=tr&limit=100&offset=${offset}`;
+    case "recruitee": return `https://${board.slug}.recruitee.com/api/offers/`;
+    case "workable": return `https://apply.workable.com/api/v1/widget/accounts/${board.slug}`;
+    case "breezy": return `https://${board.slug}.breezy.hr/json`;
+    case "rss":
+    case "personio_xml": {
+      const safe = safeHttpsUrl(board.url);
+      if (!safe) throw new Error("unsafe_feed_url");
+      return safe;
+    }
     default: throw new Error("unsupported_provider");
   }
+}
+
+function decodeXml(str: string): string {
+  return String(str || "")
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
+    .replace(/\s+/g, " ").trim();
+}
+
+function xmlTag(block: string, tag: string): string {
+  const m = block.match(new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${tag}>`, "i"));
+  return m ? decodeXml(m[1]) : "";
+}
+
+function parseXmlFeed(board: Board, xmlText: string): NormJob[] {
+  if (!xmlText.trim().startsWith("<")) throw new Error("bad_xml");
+  if (/<!\s*(DOCTYPE|ENTITY)\b/i.test(xmlText)) throw new Error("unsafe_xml_dtd");
+  if (xmlText.length > 4_000_000) throw new Error("xml_too_large");
+  const out: NormJob[] = [];
+  const seen = new Set<string>();
+  if (board.provider === "personio_xml") {
+    const baseCareer = (safeHttpsUrl(board.careerUrl || "") || "").replace(/\/+$/, "");
+    for (const block of (xmlText.match(/<position\b[\s\S]*?<\/position>/gi) || [])) {
+      const id = xmlTag(block, "id");
+      const title = xmlTag(block, "name");
+      const link = safeHttpsUrl(`${baseCareer}/job/${encodeURIComponent(id)}`);
+      if (!id || !title || !link || seen.has(link)) continue;
+      seen.add(link);
+      out.push({
+        provider: "personio_xml",
+        board_key: `personio_xml/${board.slug}`,
+        provider_job_id: id,
+        company: board.company,
+        title,
+        location: xmlTag(block, "office"),
+        department: xmlTag(block, "department") || xmlTag(block, "schedule"),
+        source_url: link,
+        revision: xmlTag(block, "createdAt"),
+        identity_key: `ats:${link}`,
+      });
+    }
+    return out;
+  }
+  for (const block of (xmlText.match(/<item\b[\s\S]*?<\/item>/gi) || [])) {
+    const title = xmlTag(block, "title");
+    const link = safeHttpsUrl(xmlTag(block, "link") || xmlTag(block, "guid"));
+    if (!title || !link || seen.has(link)) continue;
+    seen.add(link);
+    const locTag = xmlTag(block, "tt:location") || xmlTag(block, "location");
+    const remoteTag = xmlTag(block, "tt:remoteStatus");
+    const desc = xmlTag(block, "description").slice(0, 200);
+    const location = ([locTag, /fully|hybrid/i.test(remoteTag) ? remoteTag : ""].filter(Boolean).join(" ") || desc).slice(0, 140);
+    out.push({
+      provider: "rss",
+      board_key: `rss/${board.slug}`,
+      provider_job_id: link.split("/").pop() || link.slice(-24),
+      company: board.company,
+      title,
+      location,
+      department: xmlTag(block, "tt:department") || xmlTag(block, "category"),
+      source_url: link,
+      revision: xmlTag(block, "pubDate"),
+      identity_key: `ats:${link}`,
+    });
+  }
+  return out;
 }
 
 function extractLocation(provider: string, raw: Record<string, unknown>): string {
@@ -257,12 +411,12 @@ async function fetchBoard(board: Board): Promise<NormJob[]> {
   const perBoardTimeoutMs = board.provider === "lever" ? 18000 : 10000;
   for (let page = 0; page < maxPages; page++) {
     const offset = page * pageSize;
-    const url = endpoint(board.provider, board.slug, offset);
+    const url = endpoint(board, offset);
     let res: Response | null = null;
     for (let attempt = 1; attempt <= 2; attempt++) {
       try {
         res = await fetch(url, {
-          headers: { Accept: "application/json", "User-Agent": "JobHunterWaveCollector/2.1" },
+          headers: { Accept: "application/json, application/xml, text/xml, */*", "User-Agent": "JobHunterWaveCollector/2.2" },
           redirect: "manual",
           signal: AbortSignal.timeout(perBoardTimeoutMs),
         });
@@ -283,6 +437,13 @@ async function fetchBoard(board: Board): Promise<NormJob[]> {
       break;
     }
     if (!res || res.status < 200 || res.status >= 300) throw new Error(`http_${res?.status ?? 0}`);
+    if (board.provider === "rss" || board.provider === "personio_xml") {
+      const xmlText = await res.text();
+      for (const item of parseXmlFeed(board, xmlText)) {
+        if (!seen.has(item.identity_key)) seen.set(item.identity_key, item);
+      }
+      break;
+    }
     const data = await res.json();
     let rawList: unknown;
     let total: number | null = null;
@@ -376,7 +537,7 @@ Deno.serve(async (req: Request) => {
 
   try {
     const today = new Date().toISOString().slice(0, 10);
-    const runKey = mode === "manual" ? `ats-${waveKey}-prod-v2:${slot}` : `ats-${waveKey}-cron:${today}`;
+    const runKey = mode === "manual" ? `ats-${waveKey}-prod-v3:${slot}` : `ats-${waveKey}-cron:${today}`;
     const existingRun = (await db(
       `radar_collection_runs?select=id,state,returned_count,accepted_count,metrics&idempotency_key=eq.${encodeURIComponent(runKey)}`,
     )) as Array<Record<string, unknown>>;

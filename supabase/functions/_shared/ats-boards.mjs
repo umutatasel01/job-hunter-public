@@ -243,7 +243,7 @@ export function isEligibleRole(title, department = '') {
   const studentPattern = /\b(intern(ship)?s?|staj\w*|smart start|working student|part.?time|trainee\w*|graduate program\w*|career days|gelisim program\w*|case competition|vaka yaris\w*)\b/;
   if (!studentPattern.test(normText(title))) return { ok: false, reason: 'not_early_talent' };
   if (/\b20(?:0\d|1\d|2[0-5])\b/.test(title)) return { ok: false, reason: 'stale_year_in_title' };
-  if (/\b(accounting|accountant|muhasebe\w*|audit\w*|denetim\w*|fp&a|treasury|hazine|tax|vergi|payroll|bordro|talent acquisition|legal|hukuk|videographer|web design|design internship|software engineer\w*|backend|frontend|devops|qa engineer\w*|full.?stack)\b|\/\s*design\b/.test(t)) {
+  if (/\b(accounting|accountant|muhasebe\w*|audit\w*|denetim\w*|fp&a|treasury|hazine|tax|vergi|payroll|bordro|talent acquisition|legal|hukuk|videographer|web design|design internship|software engineer\w*|backend|frontend|devops|qa engineer\w*|full.?stack|android developer|ios developer|mobile developer|game developer|unity developer|software developer)\b|\/\s*design\b/.test(t)) {
     return { ok: false, reason: 'excluded_function' };
   }
   const financeOrHr = /\b(financ(e|ial)|finans\w*|hr|human resources|insan kaynaklari|people experience|people operations)\b/;

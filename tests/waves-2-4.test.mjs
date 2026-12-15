@@ -95,3 +95,11 @@ test('Lever chunked pagination (limit=50) preserves Istanbul, Istanbul Turkiye, 
     assert.equal(isEligibleRole(j.title, j.department).ok, true);
   }
 });
+
+test('Pure mobile/game developer intern titles are excluded while business/product/community interns remain eligible', () => {
+  assert.equal(isEligibleRole('Android Developer Intern', 'Engineering').ok, false);
+  assert.equal(isEligibleRole('Game Developer - Intern', 'Engineering').ok, false);
+  assert.equal(isEligibleRole('Unity Developer Intern', 'Games').ok, false);
+  assert.equal(isEligibleRole('Product Intern', 'Product').ok, true);
+  assert.equal(isEligibleRole('Community Intern', 'Marketing').ok, true);
+});
