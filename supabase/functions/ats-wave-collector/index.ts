@@ -244,6 +244,7 @@ async function fetchBoard(board: Board): Promise<NormJob[]> {
   const seen = new Map<string, NormJob>();
   const maxPages = ["lever", "smartrecruiters", "smartrecruiters_tr"].includes(board.provider) ? 5 : 1;
 
+  const perBoardTimeoutMs = board.provider === "lever" ? 14000 : 10000;
   for (let page = 0; page < maxPages; page++) {
     const offset = page * 100;
     const url = endpoint(board.provider, board.slug, offset);
@@ -252,7 +253,7 @@ async function fetchBoard(board: Board): Promise<NormJob[]> {
       res = await fetch(url, {
         headers: { Accept: "application/json", "User-Agent": "JobHunterWaveCollector/2.0" },
         redirect: "manual",
-        signal: AbortSignal.timeout(10000),
+        signal: AbortSignal.timeout(perBoardTimeoutMs),
       });
       if (res.status === 429 || (res.status >= 500 && res.status < 600)) {
         if (attempt === 1) {

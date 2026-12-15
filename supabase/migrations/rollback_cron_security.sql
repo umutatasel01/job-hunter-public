@@ -1,9 +1,10 @@
 -- EMERGENCY ROLLBACK SCRIPT FOR SUPABASE CRON & COLLECTOR LOCKS
--- Immediately disables automated Cron, unschedules any radar_* cron jobs,
--- forces all paid/external radar_sources to enabled=false, and unlocks locks.
+-- Immediately disables automated Cron, unschedules all radar_*/ashby_* cron jobs,
+-- forces all paid/external radar_sources to enabled=false, and clears collector locks.
 
 update public.radar_settings
-   set value = 'false'::jsonb
+   set value = 'false'::jsonb,
+       updated_at = now()
  where key = 'cron_enabled';
 
 update public.radar_sources
@@ -22,4 +23,5 @@ begin
 end;
 $$;
 
+delete from public.radar_collector_locks;
 select pg_advisory_unlock_all();
