@@ -1,5 +1,6 @@
-// Wave 1 (6 Ashby boards) manual production collector.
-// Zero paid/external actors. No Cron, no PII/secret logging, hash-delta observation guard.
+// Wave 1 (6 Ashby boards) hardened production collector (v2).
+// Upgraded with Vault S2S authentication, PostgreSQL advisory lock, Free-tier circuit breaker,
+// 429/5xx backoff, source-level isolation, content_hash delta guard & zero paid actors.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 
 const WAVE_1_BOARDS = [
@@ -11,11 +12,19 @@ const WAVE_1_BOARDS = [
   { company: "Good Job Games", slug: "good-job-games" },
 ] as const;
 
-const RUN_PREFIX = "ashby-wave1-v1:";
-const NONCE_KEY = "wave1_manual_nonce";
+const LOCK_NAME = "collector_wave1_ashby";
 
 const jsonResponse = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
+
+function sanitizeLog(value: unknown): string {
+  return String(value ?? "")
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, "Bearer [REDACTED]")
+    .replace(/(apikey|api_key|token|secret|password|authorization)=([^&\s]+)/gi, "$1=[REDACTED]")
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[REDACTED_EMAIL]")
+    .replace(/\+?\d[\d\s-]{8,}\d/g, "[REDACTED_PHONE]")
+    .slice(0, 300);
+}
 
 async function sha256Hex(value: string): Promise<string> {
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
@@ -23,7 +32,7 @@ async function sha256Hex(value: string): Promise<string> {
 }
 
 async function constantTimeEqual(a: string, b: string): Promise<boolean> {
-  if (!a || !b || a.length < 32 || a.length > 160 || b.length < 32 || b.length > 160) return false;
+  if (!a || !b || a.length < 32 || a.length > 256 || b.length < 32 || b.length > 256) return false;
   const [ha, hb] = await Promise.all([sha256Hex(a), sha256Hex(b)]);
   let diff = 0;
   for (let i = 0; i < ha.length; i++) diff |= ha.charCodeAt(i) ^ hb.charCodeAt(i);
@@ -101,10 +110,7 @@ async function db(path: string, body?: unknown, method?: string): Promise<unknow
     body: body !== undefined ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(12000),
   });
-  if (!res.ok) {
-    if (res.status === 409) throw new Error("conflict");
-    throw new Error(`db_http_${res.status}`);
-  }
+  if (!res.ok) throw new Error(`db_http_${res.status}`);
   const txt = await res.text();
   return txt ? JSON.parse(txt) : null;
 }
@@ -112,220 +118,212 @@ async function db(path: string, body?: unknown, method?: string): Promise<unknow
 Deno.serve(async (req: Request) => {
   if (req.method !== "POST") return jsonResponse({ error: "method_not_allowed" }, 405);
 
-  // Verify authorization via either configured Edge secret OR one-time DB nonce (consumed immediately).
-  const headerToken = req.headers.get("x-wave1-token") || "";
-  const envSecret = Deno.env.get("ASHBY_WAVE1_TOKEN") || "";
-  let authorized = false;
-  let usedNonce = false;
-  if (envSecret && await constantTimeEqual(headerToken, envSecret)) {
-    authorized = true;
-  } else if (headerToken.length >= 32) {
-    const rows = (await db(`radar_settings?select=key,value&key=eq.${NONCE_KEY}`)) as Array<{ value: unknown }>;
-    const stored = typeof rows?.[0]?.value === "string" ? rows[0].value : "";
-    if (stored && await constantTimeEqual(headerToken, stored)) {
-      authorized = true;
-      usedNonce = true;
-    }
-  }
-  if (!authorized) return jsonResponse({ error: "unauthorized" }, 401);
-
-  let slot: number;
+  let body: { run?: number; mode?: string };
   try {
-    const rawBody = await req.text();
-    if (rawBody.length > 200) return jsonResponse({ error: "invalid_body" }, 400);
-    slot = Number(JSON.parse(rawBody)?.run);
+    const raw = await req.text();
+    if (raw.length > 250) return jsonResponse({ error: "invalid_body" }, 400);
+    body = JSON.parse(raw);
   } catch {
     return jsonResponse({ error: "invalid_body" }, 400);
   }
-  if (slot !== 1 && slot !== 2) return jsonResponse({ error: "invalid_run_slot" }, 400);
 
-  // Consume one-time nonce immediately so it can never be replayed.
-  if (usedNonce) {
-    await db(`radar_settings?key=eq.${NONCE_KEY}`, undefined, "DELETE").catch(() => {});
+  const mode = body.mode === "cron" ? "cron" : "manual";
+  const slot = Number(body.run ?? 0);
+  if (mode === "manual" && slot !== 1 && slot !== 2) return jsonResponse({ error: "invalid_run_slot" }, 400);
+
+  // Vault S2S authentication (rejects legacy single-use x-wave1-token in cron mode)
+  if (mode === "cron" && req.headers.get("x-wave1-token")) {
+    return jsonResponse({ error: "manual_nonce_disallowed_for_cron" }, 401);
+  }
+  const headerSecret = req.headers.get("x-cron-secret") || "";
+  const vaultSecret = (await db("rpc/radar_get_cron_secret", { p_secret_name: "job_hunter_cron_s2s_secret" })) as string | null;
+  if (!vaultSecret || !(await constantTimeEqual(headerSecret, vaultSecret))) {
+    return jsonResponse({ error: "unauthorized" }, 401);
   }
 
-  const runKey = `${RUN_PREFIX}${slot}`;
-  const existingRun = (await db(
-    `radar_collection_runs?select=id,state,returned_count,accepted_count,metrics&idempotency_key=eq.${encodeURIComponent(runKey)}`,
-  )) as Array<Record<string, unknown>>;
-  if (existingRun.length) return jsonResponse({ replay: true, run: existingRun[0] });
-
-  if (slot === 2) {
-    const first = (await db(
-      `radar_collection_runs?select=id,state&idempotency_key=eq.${encodeURIComponent(RUN_PREFIX + "1")}`,
-    )) as Array<{ state: string }>;
-    if (first[0]?.state !== "succeeded" && first[0]?.state !== "partial") {
-      return jsonResponse({ error: "run_1_required" }, 409);
-    }
+  const cb = (await db("rpc/radar_check_circuit_breaker", {
+    p_edge_invocations_30d: 0,
+    p_mode: mode,
+  })) as { allow_run: boolean; trip_reasons: string[]; db_bytes: number; paid_sources_enabled: number; cron_enabled: boolean };
+  if (!cb?.allow_run) {
+    return jsonResponse({ error: "circuit_breaker_tripped", circuit_breaker: cb }, 503);
   }
 
-  const now = new Date().toISOString();
-  const [run] = (await db("radar_collection_runs?select=id", {
-    source_id: "ashby",
-    idempotency_key: runKey,
-    scheduled_for: now,
-    started_at: now,
-    state: "running",
-    reserved_cost_usd: 0,
-  })) as Array<{ id: string }>;
+  const lock = (await db("rpc/radar_acquire_collector_lock", {
+    p_lock_name: LOCK_NAME,
+    p_stale_minutes: 15,
+  })) as { acquired: boolean; reason?: string };
+  if (!lock?.acquired) {
+    return jsonResponse({ error: "lock_not_acquired", lock }, 409);
+  }
 
   try {
-    // Load existing radar_jobs hashes & applied/dismissed decisions to enforce hash-delta & applied suppression.
-    const existingJobs = (await db("radar_jobs?select=id,identity_key,source_claims")) as Array<{
-      id: string;
-      identity_key: string;
-      source_claims: Record<string, unknown> | null;
-    }>;
-    const byIdentity = new Map(existingJobs.map((j) => [j.identity_key, j]));
+    const today = new Date().toISOString().slice(0, 10);
+    const runKey = mode === "manual" ? `ashby-wave1-v2:${slot}` : `ashby-wave1-cron:${today}`;
+    const existingRun = (await db(
+      `radar_collection_runs?select=id,state,returned_count,accepted_count,metrics&idempotency_key=eq.${encodeURIComponent(runKey)}`,
+    )) as Array<Record<string, unknown>>;
+    if (existingRun.length) return jsonResponse({ replay: true, run: existingRun[0] });
 
-    const boardSummaries: Array<Record<string, unknown>> = [];
-    const itemsToIngest: Array<Record<string, unknown>> = [];
-    const unchangedIds: string[] = [];
-    let totalRaw = 0;
-    let totalEligible = 0;
-    let totalUnchangedSkipped = 0;
-    let totalManualGradQueue = 0;
-    let failedBoards = 0;
+    const now = new Date().toISOString();
+    const [run] = (await db("radar_collection_runs?select=id", {
+      source_id: "ashby",
+      idempotency_key: runKey,
+      scheduled_for: now,
+      started_at: now,
+      state: "running",
+      reserved_cost_usd: 0,
+    })) as Array<{ id: string }>;
 
-    for (const board of WAVE_1_BOARDS) {
-      const boardUrl = `https://api.ashbyhq.com/posting-api/job-board/${board.slug}`;
-      try {
-        const res = await fetch(boardUrl, {
-          method: "GET",
-          redirect: "error",
-          headers: { Accept: "application/json", "User-Agent": "JobHunterWave1/1.0 (official public ATS check)" },
-          signal: AbortSignal.timeout(10000),
-        });
-        if (!res.ok) throw new Error(`http_${res.status}`);
-        const data = await res.json();
-        if (!Array.isArray(data?.jobs)) throw new Error("bad_schema");
+    try {
+      const existingJobs = (await db("radar_jobs?select=id,identity_key,source_claims,is_closed")) as Array<{
+        id: string; identity_key: string; source_claims: Record<string, unknown> | null; is_closed: boolean;
+      }>;
+      const byIdentity = new Map(existingJobs.map((j) => [j.identity_key, j]));
+      const decisions = (await db("radar_user_decisions?select=job_id,status")) as Array<{ job_id: string; status: string }>;
+      const suppressedIds = new Set(decisions.filter((d) => ["applied", "dismissed", "rejected", "offer"].includes(d.status)).map((d) => d.job_id));
 
-        let boardEligible = 0;
-        let boardNewOrUpdated = 0;
-        let boardUnchanged = 0;
-        totalRaw += data.jobs.length;
+      const boardStats: Array<Record<string, unknown>> = [];
+      const itemsToIngest: Array<Record<string, unknown>> = [];
+      let rawTotal = 0;
+      let eligibleTotal = 0;
+      let newCount = 0;
+      let updatedCount = 0;
+      let unchangedSkipped = 0;
+      let suppressedCount = 0;
+      let manualGradCount = 0;
+      let okBoards = 0;
 
-        for (const raw of data.jobs) {
-          if (raw?.isListed === false) continue;
-          const jobUrl = safeAshbyUrl(raw?.jobUrl);
-          const title = String(raw?.title || "").replace(/\s+/g, " ").trim();
-          const baseLoc = String(raw?.location || "").trim();
-          const location = raw?.isRemote && !/remote/i.test(baseLoc) ? `${baseLoc ? baseLoc + ", " : ""}Remote` : baseLoc;
-          const department = String(raw?.department || raw?.team || "").trim();
-          const revision = String(raw?.updatedAt || raw?.publishedAt || "");
-          if (!jobUrl || !title) continue;
-          if (!isFreshRevision(revision) || !isEligibleRole(title, department) || !isEligibleLocation(location)) continue;
-
-          boardEligible++;
-          totalEligible++;
-          const grad = assessGraduation(title);
-          if (grad.manual_review_required) totalManualGradQueue++;
-
-          const providerJobId = new URL(jobUrl).pathname.replace(/\/+$/, "").split("/").pop() || "";
-          const identity = `ats:${jobUrl}`;
-          const wave1Hash = await sha256Hex(JSON.stringify({ title, company: board.company, location, apply_url: jobUrl, department }));
-          const prev = byIdentity.get(identity);
-          const prevHash = typeof prev?.source_claims?.wave1_hash === "string" ? prev.source_claims.wave1_hash : "";
-
-          if (prev && prevHash === wave1Hash) {
-            boardUnchanged++;
-            totalUnchangedSkipped++;
-            unchangedIds.push(prev.id);
-            continue;
+      for (const board of WAVE_1_BOARDS) {
+        try {
+          let res: Response | null = null;
+          for (let attempt = 1; attempt <= 2; attempt++) {
+            res = await fetch(`https://api.ashbyhq.com/posting-api/job-board/${board.slug}`, {
+              headers: { Accept: "application/json", "User-Agent": "JobHunterWave1/2.0" },
+              redirect: "manual",
+              signal: AbortSignal.timeout(10000),
+            });
+            if ((res.status === 429 || res.status >= 500) && attempt === 1) {
+              await new Promise((r) => setTimeout(r, 800));
+              continue;
+            }
+            break;
           }
+          if (!res || !res.ok) throw new Error(`http_${res?.status ?? 0}`);
+          const payload = (await res.json()) as { jobs?: Array<Record<string, unknown>> };
+          const jobs = Array.isArray(payload?.jobs) ? payload.jobs : [];
+          okBoards++;
+          rawTotal += jobs.length;
+          let boardEligible = 0;
 
-          boardNewOrUpdated++;
-          itemsToIngest.push({
-            job: {
-              identity_key: identity,
-              title,
-              company: board.company,
-              location,
-              work_type: raw?.isRemote ? "remote" : "on-site",
-              source_url: jobUrl,
-              apply_url: jobUrl,
-              description: "",
-              published_at: revision && !Number.isNaN(Date.parse(revision)) ? new Date(revision).toISOString() : null,
-              source_claims: {
-                wave: "ashby-wave1-v1",
-                board_slug: board.slug,
-                department,
-                wave1_hash: wave1Hash,
-                graduation_status: grad.status,
-                manual_review_required: grad.manual_review_required,
+          for (const raw of jobs) {
+            if (raw.isListed === false) continue;
+            const title = String(raw.title || "").replace(/\s+/g, " ").trim();
+            const locBase = String(raw.location || "").trim();
+            const location = raw.isRemote && !/remote/i.test(locBase) ? `${locBase ? `${locBase}, ` : ""}Remote` : locBase;
+            const department = String(raw.department || raw.team || "").trim();
+            const revision = String(raw.publishedAt || raw.updatedAt || "");
+            const cleanUrl = safeAshbyUrl(raw.jobUrl);
+            if (!title || !cleanUrl) continue;
+            if (!isEligibleLocation(location) || !isFreshRevision(revision) || !isEligibleRole(title, department)) continue;
+
+            boardEligible++;
+            eligibleTotal++;
+            const grad = assessGraduation(`${title} ${department}`);
+            if (grad.manual_review_required) manualGradCount++;
+
+            const identityKey = `ats:${cleanUrl}`;
+            const waveHash = await sha256Hex(JSON.stringify({ title, company: board.company, location, source_url: cleanUrl, department }));
+            const prev = byIdentity.get(identityKey);
+            if (prev && suppressedIds.has(prev.id)) {
+              suppressedCount++;
+              continue;
+            }
+            const prevHash = typeof prev?.source_claims?.wave_hash === "string"
+              ? prev.source_claims.wave_hash
+              : (typeof prev?.source_claims?.wave1_hash === "string" ? prev.source_claims.wave1_hash : "");
+
+            if (prev && prevHash === waveHash) {
+              unchangedSkipped++;
+              await db(`radar_jobs?id=eq.${prev.id}`, { last_seen_at: now, is_closed: false }, "PATCH");
+              continue;
+            }
+            if (prev) updatedCount++; else newCount++;
+
+            itemsToIngest.push({
+              provider_job_id: String(raw.id || cleanUrl.split("/").pop() || ""),
+              raw: { provider: "ashby", slug: board.slug, id: raw.id, title, location, url: cleanUrl },
+              job: {
+                identity_key: identityKey,
+                title,
+                company: board.company,
+                location,
+                work_type: /remote/i.test(location) ? "remote" : "onsite",
+                source_url: cleanUrl,
+                apply_url: cleanUrl,
+                description: `${board.company} — ${title} (${location})`,
+                country_restrictions: null,
+                source_claims: {
+                  wave: "wave1",
+                  board_key: `ashby/${board.slug}`,
+                  provider: "ashby",
+                  wave_hash: waveHash,
+                  wave1_hash: waveHash,
+                  graduation_status: grad.status,
+                  manual_review_required: grad.manual_review_required,
+                },
+                published_at: /^\d{4}-\d{2}-\d{2}/.test(revision) ? revision : null,
+                expires_at: null,
+                is_closed: false,
+                closure_evidence: null,
               },
-            },
-            provider_job_id: providerJobId,
-            raw: { id: providerJobId, title, location, department, jobUrl, wave1_hash: wave1Hash },
-          });
+            });
+          }
+          boardStats.push({ company: board.company, slug: board.slug, ok: true, raw: jobs.length, eligible: boardEligible });
+        } catch (err) {
+          boardStats.push({ company: board.company, slug: board.slug, ok: false, error: sanitizeLog((err as Error)?.message) });
         }
-
-        boardSummaries.push({
-          company: board.company,
-          slug: board.slug,
-          status: "ok",
-          raw_count: data.jobs.length,
-          eligible_count: boardEligible,
-          new_or_updated: boardNewOrUpdated,
-          unchanged_skipped: boardUnchanged,
-        });
-      } catch (err) {
-        failedBoards++;
-        boardSummaries.push({
-          company: board.company,
-          slug: board.slug,
-          status: "error",
-          error: err instanceof Error ? err.message.slice(0, 60) : "board_error",
-        });
       }
+
+      const state = okBoards === WAVE_1_BOARDS.length ? "succeeded" : (okBoards > 0 ? "partial" : "failed");
+      const metrics = {
+        wave: "wave1",
+        mode,
+        boards_ok: okBoards,
+        boards_failed: WAVE_1_BOARDS.length - okBoards,
+        raw_total: rawTotal,
+        eligible_total: eligibleTotal,
+        new_count: newCount,
+        updated_count: updatedCount,
+        closed_count: 0,
+        unchanged_skipped_observations: unchangedSkipped,
+        suppressed_applied: suppressedCount,
+        manual_graduation_queue: manualGradCount,
+        paid_calls: 0,
+        actual_cost_usd: 0,
+        boards: boardStats,
+      };
+
+      if (state === "failed") {
+        await db(`radar_collection_runs?id=eq.${run.id}`, { state: "failed", completed_at: new Date().toISOString(), error_code: "all_boards_failed", metrics }, "PATCH");
+        return jsonResponse({ error: "all_boards_failed", metrics }, 502);
+      }
+
+      const receipt = await db("rpc/radar_ingest_run", {
+        p_run_id: run.id,
+        p_items: itemsToIngest,
+        p_returned: rawTotal,
+        p_state: state,
+        p_cost: 0,
+        p_metrics: metrics,
+      });
+
+      return jsonResponse({ ok: true, wave: "wave1", mode, run_key: runKey, state, receipt, metrics, circuit_breaker: cb });
+    } catch (err) {
+      await db(`radar_collection_runs?id=eq.${run.id}`, { state: "failed", completed_at: new Date().toISOString(), error_code: sanitizeLog((err as Error)?.message) }, "PATCH").catch(() => {});
+      return jsonResponse({ error: "collector_failed", detail: sanitizeLog((err as Error)?.message) }, 500);
     }
-
-    // Touch last_seen_at on unchanged jobs WITHOUT inserting duplicate observations.
-    for (const id of unchangedIds) {
-      await db(`radar_jobs?id=eq.${encodeURIComponent(id)}`, { last_seen_at: new Date().toISOString() }, "PATCH");
-    }
-
-    const finalState = failedBoards === 0 ? "succeeded" : (failedBoards < WAVE_1_BOARDS.length ? "partial" : "failed");
-    if (finalState === "failed") {
-      await db(`radar_collection_runs?id=eq.${run.id}`, {
-        state: "failed",
-        error_code: "all_boards_failed",
-        metrics: { wave: "ashby-wave1-v1", slot, boards: boardSummaries },
-        completed_at: new Date().toISOString(),
-      }, "PATCH");
-      return jsonResponse({ error: "all_boards_failed", boards: boardSummaries }, 502);
-    }
-
-    const metrics = {
-      wave: "ashby-wave1-v1",
-      slot,
-      boards_total: WAVE_1_BOARDS.length,
-      boards_failed: failedBoards,
-      paid_calls: 0,
-      raw_total: totalRaw,
-      eligible_total: totalEligible,
-      ingested_new_or_updated: itemsToIngest.length,
-      unchanged_skipped_observations: totalUnchangedSkipped,
-      manual_graduation_queue: totalManualGradQueue,
-      boards: boardSummaries,
-    };
-
-    const receipt = await db("rpc/radar_ingest_run", {
-      p_run_id: run.id,
-      p_items: itemsToIngest,
-      p_returned: totalRaw,
-      p_state: finalState,
-      p_cost: 0,
-      p_metrics: metrics,
-    });
-
-    return jsonResponse({ run: slot, state: finalState, receipt, metrics });
-  } catch {
-    await db(`radar_collection_runs?id=eq.${run.id}&state=eq.running`, {
-      state: "failed",
-      error_code: "wave1_runtime_error",
-      completed_at: new Date().toISOString(),
-    }, "PATCH").catch(() => {});
-    return jsonResponse({ error: "wave1_failed" }, 502);
+  } finally {
+    await db("rpc/radar_release_collector_lock", { p_lock_name: LOCK_NAME }).catch(() => {});
   }
 });
