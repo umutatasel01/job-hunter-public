@@ -1,7 +1,14 @@
 // Official public JSON ATS adapters, filters, content-hash deduplication & Wave 1 runner.
 // Zero paid/external actors. No secrets or PII in logs.
 import { createHash } from 'node:crypto';
-import { identityKey, safeUrl } from './normalize.mjs';
+import { identityKey, legacyUrlIdentityKey, safeUrl } from './normalize.mjs';
+import {
+  isDeadlineExpiredIstanbul,
+  istanbulDateString,
+  parseRetryAfterSec,
+} from './time-retry.mjs';
+
+export { isDeadlineExpiredIstanbul, istanbulDateString, parseRetryAfterSec };
 
 export const BLOCKED_PAID_SOURCES = new Set(['apify_bebity', 'brightdata', 'wellfound']);
 export const SUPPORTED_ATS_PROVIDERS = new Set([
@@ -139,18 +146,25 @@ export function normalizeAtsRecord(provider, slug, company, raw) {
     deadline,
     revision,
     requisition,
-    identity_key: identityKey({ source: provider, sourceId: jobId, url: cleanUrl, applyUrl: cleanUrl }),
+    identity_key: identityKey({ source: provider, sourceId: jobId, company, boardSlug: slug, url: cleanUrl, applyUrl: cleanUrl }),
+    legacy_identity_key: legacyUrlIdentityKey(cleanUrl),
   };
   job.content_hash = computeContentHash(job);
   return job;
 }
 
 export async function collectBoard({ company, provider, slug }, options = {}) {
-  const { fetchImpl = globalThis.fetch, timeoutMs = 18000, maxPages = provider === 'lever' ? 6 : 5 } = options;
+  const {
+    fetchImpl = globalThis.fetch,
+    timeoutMs = 18000,
+    maxPages = provider === 'lever' ? 20 : 10,
+    nowMs = Date.now(),
+  } = options;
   assertAllowedProvider(provider);
   const baseProvider = provider === 'smartrecruiters_tr' ? 'smartrecruiters' : provider;
   const pageSize = provider === 'lever' ? 50 : 100;
   const jobs = new Map();
+  let fetchedRawCount = 0;
 
   for (let page = 0; page < maxPages; page++) {
     const offset = page * pageSize;
@@ -175,9 +189,9 @@ export async function collectBoard({ company, provider, slug }, options = {}) {
     }
 
     if (res.status === 429) {
-      const retryAfter = Number(res.headers?.get?.('retry-after')) || 3600;
+      const retryAfter = parseRetryAfterSec(res.headers?.get?.('retry-after'), nowMs, 3600);
       const e = new Error(`Rate limited (HTTP 429); retry after ${retryAfter}s`);
-      e.code = 'RATE_LIMITED'; e.retryAfterSec = retryAfter; throw e;
+      e.code = 'RATE_LIMITED'; e.status = 429; e.retryAfterSec = retryAfter; throw e;
     }
     if (res.status < 200 || res.status >= 300) {
       const e = new Error(`HTTP ${res.status}`); e.code = 'HTTP_ERROR'; e.status = res.status; throw e;
@@ -193,11 +207,13 @@ export async function collectBoard({ company, provider, slug }, options = {}) {
     } else {
       const key = { greenhouse: 'jobs', smartrecruiters: 'content', ashby: 'jobs', recruitee: 'offers', workable: 'jobs' }[baseProvider];
       rawList = data?.[key];
-      total = baseProvider === 'smartrecruiters' ? data?.totalFound : (provider === 'greenhouse' ? data?.meta?.total : null);
+      const rawTotal = baseProvider === 'smartrecruiters' ? data?.totalFound : (provider === 'greenhouse' ? data?.meta?.total : null);
+      total = rawTotal != null && rawTotal !== '' && !Number.isNaN(Number(rawTotal)) ? Number(rawTotal) : null;
     }
     if (!Array.isArray(rawList)) {
       const e = new Error('Unexpected ATS listing schema'); e.code = 'BAD_SCHEMA'; throw e;
     }
+    fetchedRawCount += rawList.length;
 
     for (const raw of rawList) {
       const item = normalizeAtsRecord(provider, slug, company, raw);
@@ -210,14 +226,16 @@ export async function collectBoard({ company, provider, slug }, options = {}) {
 
     if (['ashby', 'greenhouse', 'recruitee', 'workable', 'breezy'].includes(provider)) {
       if (provider === 'greenhouse' && typeof total === 'number' && total !== rawList.length) {
-        const e = new Error('Incomplete Greenhouse feed (meta.total mismatch)'); e.code = 'INCOMPLETE_FEED'; throw e;
+        const e = new Error(`Incomplete Greenhouse feed (meta.total=${total}, returned=${rawList.length})`);
+        e.code = 'INCOMPLETE_FEED'; throw e;
       }
       return [...jobs.values()];
     }
-    if (typeof total === 'number' && offset + rawList.length >= total) return [...jobs.values()];
+    if (typeof total === 'number' && fetchedRawCount >= total) return [...jobs.values()];
     if (rawList.length < pageSize) {
-      if (typeof total === 'number') {
-        const e = new Error('Incomplete paginated ATS feed'); e.code = 'INCOMPLETE_FEED'; throw e;
+      if (typeof total === 'number' && fetchedRawCount < total) {
+        const e = new Error(`Incomplete paginated ATS feed (expected=${total}, returned=${fetchedRawCount})`);
+        e.code = 'INCOMPLETE_FEED'; throw e;
       }
       return [...jobs.values()];
     }
@@ -267,15 +285,20 @@ export function assessGraduation(text = '') {
 }
 
 export function evaluateJob(job, options = {}) {
-  const { appliedKeys = new Set(), appliedUrls = new Set(), description = '', nowIso = '2026-12-15' } = options;
-  if (appliedKeys.has(job.identity_key) || appliedUrls.has(job.source_url)) {
+  const { appliedKeys = new Set(), appliedUrls = new Set(), description = '', nowIso = '2026-12-15', nowTimestamp = null } = options;
+  if (appliedKeys.has(job.identity_key) || (job.legacy_identity_key && appliedKeys.has(job.legacy_identity_key)) || appliedUrls.has(job.source_url)) {
     return { accepted: false, reason: 'already_applied', manual_review_required: false, graduation: null };
   }
   if (!isFreshRevision(job.revision)) {
     return { accepted: false, reason: 'stale_revision', manual_review_required: false, graduation: null };
   }
-  if (job.deadline && job.deadline < nowIso) {
-    return { accepted: false, reason: 'expired_deadline', manual_review_required: false, graduation: null };
+  if (job.deadline) {
+    const expired = nowTimestamp
+      ? isDeadlineExpiredIstanbul(job.deadline, nowTimestamp)
+      : (job.deadline < nowIso);
+    if (expired) {
+      return { accepted: false, reason: 'expired_deadline', manual_review_required: false, graduation: null };
+    }
   }
   const role = isEligibleRole(job.title, job.department);
   if (!role.ok) {

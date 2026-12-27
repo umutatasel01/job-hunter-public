@@ -1,11 +1,13 @@
 // Shared pure helpers for future Edge Function adapters. No network or secrets.
+const TRACKING_PARAM_RE = /^(utm_.*|trk|trackingId|refId|ref|source|src|gh_src|lever-source|lever-origin|lever-via|fbclid|gclid|mc_cid|mc_eid|iis|iisn|_l|hsCtaTracking|hsmi|hsa_.*)$/i;
+
 export function safeUrl(value) {
   try {
     const u = new URL(value);
     if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password) return null;
     u.hash = '';
     for (const key of [...u.searchParams.keys()]) {
-      if (/^(utm_|trk$|trackingId$|refId$|_l$)/i.test(key)) u.searchParams.delete(key);
+      if (TRACKING_PARAM_RE.test(key)) u.searchParams.delete(key);
     }
     u.searchParams.sort();
     return u.toString();
@@ -21,19 +23,75 @@ export function linkedinId(value) {
   return pathId || (/^\d+$/.test(u.searchParams.get('currentJobId') || '') ? u.searchParams.get('currentJobId') : null);
 }
 
-export function identityKey({ source, sourceId, url, applyUrl }) {
+function normKeyPart(value) {
+  return String(value ?? '')
+    .normalize('NFKD')
+    .replace(/ı/g, 'i')
+    .replace(/İ/g, 'i')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+export function extractAtsIdentityFromUrl(value) {
+  const clean = safeUrl(value);
+  if (!clean) return null;
+  const u = new URL(clean);
+  const parts = u.pathname.split('/').filter(Boolean);
+  if (['jobs.lever.co', 'jobs.eu.lever.co'].includes(u.hostname) && parts.length >= 2) {
+    return { provider: 'lever', board: normKeyPart(parts[0]), jobId: parts[1] };
+  }
+  if (u.hostname === 'jobs.ashbyhq.com' && parts.length >= 2) {
+    return { provider: 'ashby', board: normKeyPart(parts[0]), jobId: parts[1] };
+  }
+  if (u.hostname === 'jobs.smartrecruiters.com' && parts.length >= 2) {
+    return { provider: 'smartrecruiters', board: normKeyPart(parts[0]), jobId: parts[1].split('-')[0] };
+  }
+  if (/(^|\.)greenhouse\.io$/.test(u.hostname)) {
+    const ghJid = u.searchParams.get('gh_jid');
+    if (parts.length >= 3 && parts[1] === 'jobs') {
+      return { provider: 'greenhouse', board: normKeyPart(parts[0]), jobId: parts[2] };
+    }
+    if (ghJid && /^\d+$/.test(ghJid)) {
+      return { provider: 'greenhouse', board: normKeyPart(parts[0] || u.hostname), jobId: ghJid };
+    }
+  }
+  if (u.hostname.endsWith('.recruitee.com') && parts.length >= 2 && parts[0] === 'o') {
+    return { provider: 'recruitee', board: normKeyPart(u.hostname.split('.')[0]), jobId: parts[1] };
+  }
+  if (u.hostname === 'apply.workable.com' && parts.length >= 2 && parts[0] === 'j') {
+    return { provider: 'workable', board: 'workable', jobId: parts[1] };
+  }
+  if (u.hostname === 'apply.workable.com' && parts.length >= 3 && parts[1] === 'j') {
+    return { provider: 'workable', board: normKeyPart(parts[0]), jobId: parts[2] };
+  }
+  if (u.hostname.endsWith('.breezy.hr') && parts.length >= 2 && parts[0] === 'p') {
+    return { provider: 'breezy', board: normKeyPart(u.hostname.split('.')[0]), jobId: parts[1].split('-')[0] };
+  }
+  return null;
+}
+
+export function legacyUrlIdentityKey(url) {
+  const clean = safeUrl(url);
+  return clean ? `ats:${clean}` : null;
+}
+
+export function identityKey({ source, sourceId, company, boardSlug, url, applyUrl }) {
   const li = linkedinId(url) || linkedinId(applyUrl);
   if (li) return `linkedin:${li}`;
-  const apply = safeUrl(applyUrl);
-  // Only a job-specific ATS URL is a cross-source key. Generic company careers
-  // home pages must not collapse different vacancies into one.
-  if (apply) {
-    const u = new URL(apply);
-    if ((['jobs.lever.co', 'jobs.eu.lever.co', 'jobs.ashbyhq.com', 'jobs.smartrecruiters.com'].includes(u.hostname) && u.pathname.split('/').filter(Boolean).length >= 2)
-      || (/(^|\.)greenhouse\.io$/.test(u.hostname) && (/\/jobs\/\d+/.test(u.pathname) || /^\d+$/.test(u.searchParams.get('gh_jid') || '')))
-      || (u.hostname.endsWith('.recruitee.com') && /^\/o\/[^/]+/.test(u.pathname))
-      || (u.hostname === 'apply.workable.com' && /^\/j\/[^/]+/.test(u.pathname))
-      || (u.hostname.endsWith('.breezy.hr') && /^\/p\/[^/]+/.test(u.pathname))) return `ats:${apply}`;
+  const baseProvider = source === 'smartrecruiters_tr' ? 'smartrecruiters' : String(source || '').toLowerCase();
+  const knownAts = new Set(['ashby', 'greenhouse', 'lever', 'smartrecruiters', 'recruitee', 'workable', 'breezy', 'rss', 'personio_xml']);
+  if (knownAts.has(baseProvider) && sourceId && (boardSlug || company)) {
+    return `ats:${baseProvider}:${normKeyPart(boardSlug || company)}:${String(sourceId).trim()}`;
+  }
+  const atsFromApply = extractAtsIdentityFromUrl(applyUrl);
+  if (atsFromApply) {
+    return `ats:${atsFromApply.provider}:${atsFromApply.board}:${atsFromApply.jobId}`;
+  }
+  const atsFromUrl = extractAtsIdentityFromUrl(url);
+  if (atsFromUrl) {
+    return `ats:${atsFromUrl.provider}:${atsFromUrl.board}:${atsFromUrl.jobId}`;
   }
   const canonical = safeUrl(url);
   if (canonical) return `url:${canonical}`;

@@ -59,11 +59,26 @@ export function evaluateCircuitBreaker(metrics = {}) {
   if (Number(metrics.egressBytes30d || 0) >= FREE_TIER_THRESHOLDS.MAX_EGRESS_BYTES_30D) {
     reasons.push('egress_quota_80pct_exceeded');
   }
-  if (Number(metrics.consecutiveFailures || 0) >= FREE_TIER_THRESHOLDS.MAX_CONSECUTIVE_FAILURES) {
+  // Per-wave failure isolation: when wave & recentRunsByWave are supplied, evaluate ONLY this wave's consecutive failures
+  // so a failing wave2 cannot lock healthy wave1/wave3a!
+  let consecutiveFailures = Number(metrics.consecutiveFailures || 0);
+  if (metrics.wave && Array.isArray(metrics.recentRuns)) {
+    const waveRuns = metrics.recentRuns.filter(
+      r => r?.wave === metrics.wave || String(r?.idempotency_key || '').startsWith(`ats-${metrics.wave}-`),
+    );
+    consecutiveFailures = 0;
+    for (const r of waveRuns) {
+      if (r.state === 'failed') consecutiveFailures++;
+      else break;
+    }
+  }
+  if (consecutiveFailures >= FREE_TIER_THRESHOLDS.MAX_CONSECUTIVE_FAILURES) {
     reasons.push('consecutive_failures_limit');
   }
   return {
     allowRun: reasons.length === 0,
+    wave: metrics.wave || null,
+    consecutiveFailures,
     reasons,
     recommendedAction: reasons.length === 0 ? 'PROCEED' : 'HALT_AND_PAUSE_CRON',
   };
@@ -91,6 +106,7 @@ export async function runWithBackoffAndIsolation(boards, collectFn, options = {}
   const {
     maxRetries = 1,
     baseDelayMs = 50,
+    maxRetryWaitMs = 5_000,
     sleepImpl = ms => new Promise(r => setTimeout(r, ms)),
   } = options;
 
@@ -99,6 +115,7 @@ export async function runWithBackoffAndIsolation(boards, collectFn, options = {}
     let attempt = 0;
     let lastError = null;
     let jobs = null;
+    let waitedMs = 0;
     while (attempt <= maxRetries) {
       attempt++;
       try {
@@ -107,10 +124,21 @@ export async function runWithBackoffAndIsolation(boards, collectFn, options = {}
         break;
       } catch (err) {
         lastError = err;
-        const retryable = err?.code === 'RATE_LIMITED' || err?.status === 429 || (err?.status >= 500 && err?.status < 600);
+        const is429 = err?.code === 'RATE_LIMITED' || err?.status === 429;
+        const is5xx = err?.status >= 500 && err?.status < 600;
+        const retryable = is429 || is5xx;
         if (!retryable || attempt > maxRetries) break;
-        const waitMs = err?.retryAfterSec ? Math.min(2000, err.retryAfterSec * 1000) : baseDelayMs * attempt;
-        await sleepImpl(waitMs);
+        if (is429 && err?.retryAfterSec != null) {
+          const requestedWaitMs = Math.max(0, Number(err.retryAfterSec) * 1000);
+          // Respect Retry-After strictly: never retry earlier than requested.
+          if (requestedWaitMs > maxRetryWaitMs) break;
+          waitedMs += requestedWaitMs;
+          await sleepImpl(requestedWaitMs);
+        } else {
+          const backoffWait = baseDelayMs * Math.pow(2, attempt - 1);
+          waitedMs += backoffWait;
+          await sleepImpl(backoffWait);
+        }
       }
     }
     if (lastError) {
@@ -120,6 +148,8 @@ export async function runWithBackoffAndIsolation(boards, collectFn, options = {}
         slug: board.slug,
         ok: false,
         attempts: attempt,
+        waitedMs,
+        retryAfterSec: lastError.retryAfterSec ?? null,
         code: lastError.code || 'ERROR',
         error: sanitizeLog(lastError.message),
         jobs: [],
@@ -131,6 +161,7 @@ export async function runWithBackoffAndIsolation(boards, collectFn, options = {}
         slug: board.slug,
         ok: true,
         attempts: attempt,
+        waitedMs,
         jobs,
       });
     }
