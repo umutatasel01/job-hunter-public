@@ -27,7 +27,7 @@ jobs:
       - name: Deno Edge Functions typecheck and unit test
         run: |
           set +e
-          deno check --no-lock supabase/functions/ats-wave-collector/index.ts supabase/functions/ashby-wave1-collector/index.ts > /tmp/deno.log 2>&1
+          deno check --no-lock --node-modules-dir=auto supabase/functions/ats-wave-collector/index.ts supabase/functions/ashby-wave1-collector/index.ts > /tmp/deno.log 2>&1
           RC=$?
           cat /tmp/deno.log
           if [ $RC -ne 0 ]; then

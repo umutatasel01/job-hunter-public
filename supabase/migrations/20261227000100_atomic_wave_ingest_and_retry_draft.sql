@@ -242,7 +242,7 @@ begin
       where coalesce(metrics ->> 'wave', '') = p_wave
          or idempotency_key like ('ats-' || p_wave || '-%')
          or (p_wave = 'wave1' and idempotency_key like 'ashby-wave1-%')
-      order by started_at desc
+      order by coalesce(started_at, created_at) desc
       limit 3
     ) recent
     where recent.state = 'failed';
@@ -252,7 +252,7 @@ begin
     from (
       select state
       from public.radar_collection_runs
-      order by started_at desc
+      order by coalesce(started_at, created_at) desc
       limit 3
     ) recent
     where recent.state = 'failed';

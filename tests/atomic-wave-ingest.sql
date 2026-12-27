@@ -239,9 +239,9 @@ declare
 begin
   insert into public.radar_collection_runs (source_id, idempotency_key, scheduled_for, started_at, state, reserved_cost_usd, metrics)
   values
-    ('greenhouse', 'ats-wave2-cron:2026-12-29', now() - interval '3 minutes', now() - interval '3 minutes', 'failed', 0, '{"wave":"wave2"}'::jsonb),
-    ('greenhouse', 'ats-wave2-cron:2026-12-29:retry-1', now() - interval '2 minutes', now() - interval '2 minutes', 'failed', 0, '{"wave":"wave2"}'::jsonb),
-    ('greenhouse', 'ats-wave2-cron:2026-12-29:retry-2', now() - interval '1 minute', now() - interval '1 minute', 'failed', 0, '{"wave":"wave2"}'::jsonb);
+    ('greenhouse', 'ats-wave2-cron:2026-12-29', now() + interval '1 second', now() + interval '1 second', 'failed', 0, '{"wave":"wave2"}'::jsonb),
+    ('greenhouse', 'ats-wave2-cron:2026-12-29:retry-1', now() + interval '2 seconds', now() + interval '2 seconds', 'failed', 0, '{"wave":"wave2"}'::jsonb),
+    ('greenhouse', 'ats-wave2-cron:2026-12-29:retry-2', now() + interval '3 seconds', now() + interval '3 seconds', 'failed', 0, '{"wave":"wave2"}'::jsonb);
 
   v_cb_w2 := public.radar_check_wave_circuit_breaker(0, 'manual', 'wave2');
   v_cb_w1 := public.radar_check_wave_circuit_breaker(0, 'manual', 'wave1');
