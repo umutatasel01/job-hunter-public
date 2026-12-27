@@ -276,7 +276,7 @@ export async function fetchBoard(board, options = {}) {
     sleepImpl = (ms) => new Promise((r) => setTimeout(r, ms)),
     nowMs = Date.now(),
     maxInlineRetryWaitMs = DEFAULT_MAX_INLINE_RETRY_WAIT_MS,
-    maxPages: customMaxPages,
+    maxPages: customMaxPages = undefined,
   } = options;
   const base = board.provider === 'smartrecruiters_tr' ? 'smartrecruiters' : board.provider;
   const seen = new Map();
@@ -455,7 +455,7 @@ export async function executeWaveCollection({
   sleepImpl = (ms) => new Promise((r) => setTimeout(r, ms)),
   nowDate = new Date(),
   maxInlineRetryWaitMs = DEFAULT_MAX_INLINE_RETRY_WAIT_MS,
-  maxPages,
+  maxPages = undefined,
 }) {
   const idem = await resolveRunIdempotencyKey(dbFn, waveKey, mode, slot, nowDate);
   if (idem.replay) {
