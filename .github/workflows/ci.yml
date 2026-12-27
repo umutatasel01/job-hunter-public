@@ -26,7 +26,14 @@ jobs:
           deno-version: v2.x
       - name: Deno Edge Functions typecheck and unit test
         run: |
-          deno check --no-lock supabase/functions/ats-wave-collector/index.ts supabase/functions/ashby-wave1-collector/index.ts
+          set +e
+          deno check --no-lock supabase/functions/ats-wave-collector/index.ts supabase/functions/ashby-wave1-collector/index.ts > /tmp/deno.log 2>&1
+          RC=$?
+          cat /tmp/deno.log
+          if [ $RC -ne 0 ]; then
+            echo "::error::$(tail -n 20 /tmp/deno.log | tr '\n' ' ' | cut -c1-900)"
+            exit $RC
+          fi
           deno test --no-lock supabase/functions/ats-wave-collector/eligibility_v6_candidate_test.ts
 
   postgres-and-postgrest:
@@ -41,12 +48,13 @@ jobs:
       - name: Disposable PostgreSQL + PostgREST runtime validation
         run: |
           set -euo pipefail
+          exec > >(tee /tmp/pg.log) 2>&1
+          trap 'RC=$?; if [ $RC -ne 0 ]; then echo "::error::$(tail -n 20 /tmp/pg.log | tr "\n" " " | cut -c1-900)"; fi; docker rm -f pgrst-ci pg-ci >/dev/null 2>&1 || true' EXIT
           docker run -d --name pg-ci \
             -e POSTGRES_PASSWORD=ci_pass \
             -e POSTGRES_DB=postgres \
             -p 55462:5432 \
             postgres:16
-          trap 'docker rm -f pgrst-ci pg-ci >/dev/null 2>&1 || true' EXIT
           for i in $(seq 1 30); do
             if docker exec pg-ci pg_isready -U postgres >/dev/null 2>&1; then break; fi
             sleep 1
